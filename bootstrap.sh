@@ -18,6 +18,23 @@ fi
 echo "Exporting kubeconfig to ${KUBECONFIG_PATH}..."
 kind get kubeconfig --name "${CLUSTER_NAME}" > "${KUBECONFIG_PATH}"
 
+export KUBECONFIG="${KUBECONFIG_PATH}"
+
+echo "Installing ingress-nginx controller..."
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/baremetal/deploy.yaml
+
+echo "Waiting for ingress-nginx controller to be ready..."
+kubectl wait --namespace ingress-nginx \
+  --for=condition=ready pod \
+  --selector=app.kubernetes.io/component=controller \
+  --timeout=180s
+
+echo "Pinning ingress-nginx controller Service to NodePort 30080/30443 to match kind-config.yaml's extraPortMappings..."
+kubectl patch svc ingress-nginx-controller -n ingress-nginx --type=json -p \
+  '[{"op":"replace","path":"/spec/type","value":"NodePort"},
+    {"op":"replace","path":"/spec/ports/0/nodePort","value":30080},
+    {"op":"replace","path":"/spec/ports/1/nodePort","value":30443}]'
+
 echo ""
 echo "Cluster '${CLUSTER_NAME}' is ready."
 echo "To use it in this shell, run:"
