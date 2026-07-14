@@ -47,7 +47,8 @@ This script is idempotent — it will:
 3. Install the [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller (generic/baremetal manifest — *not* Kind's `hostPort`-based variant, since it doesn't fit this cluster's `NodePort`-based port mapping) and wait for it to become ready.
 4. Patch the `ingress-nginx-controller` Service to `type: NodePort` with `nodePort: 30080`/`30443`, matching the `extraPortMappings` in `kind-config.yaml` so `http(s)://localhost` reaches it directly.
 5. Install [ArgoCD](https://argo-cd.readthedocs.io/) (pinned version) into the `argocd` namespace via server-side apply, configure `argocd-server` for insecure (plain-HTTP) mode, and expose its UI through ingress-nginx at [`argocd.localtest.me`](http://argocd.localtest.me) (see [`argocd/ingress.yaml`](./argocd/ingress.yaml)).
-6. Print the `export KUBECONFIG=...` command to point `kubectl` at the new cluster, plus how to reach ArgoCD.
+6. Apply the root "app-of-apps" seed ([`argocd/root-app.yaml`](./argocd/root-app.yaml)), handing off to the [`homelab-platform`](https://github.com/paulc-dev/homelab-platform) repo — from here on, ArgoCD reconciles all workloads from Git (see [GitOps handoff](#gitops-handoff) below).
+7. Print the `export KUBECONFIG=...` command to point `kubectl` at the new cluster, plus how to reach ArgoCD.
 
 After running it, activate the context in your shell:
 
@@ -78,6 +79,31 @@ You can also log in with the ArgoCD CLI (`brew install argocd`):
 argocd login argocd.localtest.me --insecure   # --insecure: server runs plain HTTP behind ingress
 ```
 
+## GitOps handoff
+
+This repo is the **imperative substrate**: `bootstrap.sh` is the one hand-run
+step that creates the cluster, installs ingress + ArgoCD, and then applies a
+single root "app-of-apps" ([`argocd/root-app.yaml`](./argocd/root-app.yaml)) —
+the *seed*. That seed points at the [`homelab-platform`](https://github.com/paulc-dev/homelab-platform)
+repo, which is the **declarative desired state**. Everything after the seed is
+GitOps: ArgoCD reconciles the cluster to match `homelab-platform`, so workloads
+change with a `git push`, not a `kubectl apply`.
+
+```
+bootstrap.sh (this repo)                 homelab-platform repo
+  create cluster                           apps/
+  install ingress + ArgoCD                   <child Application manifests>
+  apply root-app.yaml  ────────seed───────►  ▲
+                                             │ ArgoCD reconciles from Git
+                                             └── watched continuously
+```
+
+Watch the reconciliation after bootstrap:
+
+```bash
+kubectl get applications -n argocd     # root + its children (e.g. k8s-podinfo)
+```
+
 ## Tearing down the cluster
 
 ```bash
@@ -91,7 +117,8 @@ This deletes the Kind cluster (which takes ingress-nginx and everything else dep
 ```
 .
 ├── argocd/
-│   └── ingress.yaml    # Ingress exposing the ArgoCD UI via ingress-nginx
+│   ├── ingress.yaml    # Ingress exposing the ArgoCD UI via ingress-nginx
+│   └── root-app.yaml   # Root app-of-apps seed → homelab-platform repo
 ├── bootstrap.sh        # Idempotent cluster + ingress + ArgoCD bootstrap script
 ├── cleanup.sh          # Cluster teardown script
 ├── kind-config.yaml    # Kind cluster topology definition
