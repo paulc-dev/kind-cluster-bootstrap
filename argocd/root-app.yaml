@@ -1,0 +1,37 @@
+# The root "app-of-apps" — the single seed that closes the GitOps loop.
+#
+# bootstrap.sh applies this one Application after installing ArgoCD. Its source
+# is the apps/ directory of the homelab-platform repo, where every file is
+# itself an ArgoCD Application. ArgoCD renders those into child apps and keeps
+# each one synced to its source. From here on, the cluster's workloads are
+# whatever homelab-platform says they are — change them with a git push, not
+# kubectl.
+#
+# This is the ONE place the imperative substrate (this repo) hands off to the
+# declarative desired state (homelab-platform).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  # Cascade: deleting the root app tears down every child app (and their
+  # resources) via ArgoCD, rather than orphaning them.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/paulc-dev/homelab-platform.git
+    targetRevision: main
+    path: apps
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true      # remove child apps that are deleted from homelab-platform
+      selfHeal: true   # revert manual drift back to Git
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
