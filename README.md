@@ -1,6 +1,8 @@
 # kind-cluster-bootstrap
 
-Repeatable tooling for spinning up a local multi-node [Kind](https://kind.sigs.k8s.io/) (Kubernetes in Docker) cluster for development, using a 1 control-plane / 2 worker-node topology with an [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller pre-installed and wired up to the host's HTTP/HTTPS ports.
+Repeatable tooling for spinning up a local multi-node [Kind](https://kind.sigs.k8s.io/) (Kubernetes in Docker) cluster for development, using a 1 control-plane / 2 worker-node topology with an [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller and [ArgoCD](https://argo-cd.readthedocs.io/) pre-installed and wired up to the host's HTTP/HTTPS ports.
+
+ArgoCD makes this cluster the substrate for a GitOps workflow: the bootstrap script is the one imperative "seed" step (create the cluster, install ingress + ArgoCD), after which ArgoCD reconciles workloads from Git.
 
 ## Prerequisites
 
@@ -44,7 +46,8 @@ This script is idempotent — it will:
 2. Export a dedicated kubeconfig to `~/.kube/kind-cluster-bootstrap-kubeconfig`.
 3. Install the [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller (generic/baremetal manifest — *not* Kind's `hostPort`-based variant, since it doesn't fit this cluster's `NodePort`-based port mapping) and wait for it to become ready.
 4. Patch the `ingress-nginx-controller` Service to `type: NodePort` with `nodePort: 30080`/`30443`, matching the `extraPortMappings` in `kind-config.yaml` so `http(s)://localhost` reaches it directly.
-5. Print the `export KUBECONFIG=...` command to point `kubectl` at the new cluster.
+5. Install [ArgoCD](https://argo-cd.readthedocs.io/) (pinned version) into the `argocd` namespace via server-side apply, configure `argocd-server` for insecure (plain-HTTP) mode, and expose its UI through ingress-nginx at [`argocd.localtest.me`](http://argocd.localtest.me) (see [`argocd/ingress.yaml`](./argocd/ingress.yaml)).
+6. Print the `export KUBECONFIG=...` command to point `kubectl` at the new cluster, plus how to reach ArgoCD.
 
 After running it, activate the context in your shell:
 
@@ -55,6 +58,25 @@ kubectl get pods -n ingress-nginx
 ```
 
 Any `Ingress` resource with `ingressClassName: nginx` deployed to this cluster will then be reachable at `http://<host>` (or `https://<host>` for TLS-terminated Ingresses) with no further setup — see [`k8s-podinfo`](../k8s-podinfo) for a worked example using `echo.localtest.me`.
+
+## Accessing ArgoCD
+
+Once the cluster is up, the ArgoCD UI is available at:
+
+- **URL:** [http://argocd.localtest.me](http://argocd.localtest.me) (`*.localtest.me` resolves to `127.0.0.1`, routed through ingress-nginx)
+- **Username:** `admin`
+- **Password:** retrieve the auto-generated initial admin password with:
+
+  ```bash
+  kubectl -n argocd get secret argocd-initial-admin-secret \
+    -o jsonpath='{.data.password}' | base64 -d ; echo
+  ```
+
+You can also log in with the ArgoCD CLI (`brew install argocd`):
+
+```bash
+argocd login argocd.localtest.me --insecure   # --insecure: server runs plain HTTP behind ingress
+```
 
 ## Tearing down the cluster
 
@@ -68,7 +90,9 @@ This deletes the Kind cluster (which takes ingress-nginx and everything else dep
 
 ```
 .
-├── bootstrap.sh       # Idempotent cluster creation script
+├── argocd/
+│   └── ingress.yaml    # Ingress exposing the ArgoCD UI via ingress-nginx
+├── bootstrap.sh        # Idempotent cluster + ingress + ArgoCD bootstrap script
 ├── cleanup.sh          # Cluster teardown script
 ├── kind-config.yaml    # Kind cluster topology definition
 └── README.md

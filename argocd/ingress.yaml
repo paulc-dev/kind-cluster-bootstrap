@@ -1,0 +1,27 @@
+# Exposes the ArgoCD web UI through the cluster's ingress-nginx controller.
+#
+# argocd-server is configured to run in insecure (plain-HTTP) mode via the
+# `server.insecure` flag in the argocd-cmd-params-cm ConfigMap (set by
+# bootstrap.sh). That lets ingress-nginx talk to it over HTTP instead of having
+# to deal with ArgoCD's self-signed TLS or SSL-passthrough — the simplest,
+# most reliable setup for a local cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-server
+  namespace: argocd
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: argocd.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: argocd-server
+                port:
+                  name: http
